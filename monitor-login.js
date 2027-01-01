@@ -10,10 +10,8 @@ try {
   for (let i = 0; i < 900 && context.pages().length; i++) {
     if (
       new URL(page.url()).origin === "https://naineet.in" &&
-      (await page
-        .getByRole("link", { name: "My Meters", exact: true })
-        .isVisible()) &&
-      (await page.getByText("Logout", { exact: true }).first().isVisible())
+      page.url().startsWith("https://naineet.in/user/") &&
+      (await page.getByRole("button", { name: "Logout", exact: true }).first().isVisible())
     ) {
       await delay(2500);
       break;
