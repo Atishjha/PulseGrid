@@ -334,10 +334,8 @@
         <span id="subtitle" class="muted"></span>
       </div>
       <div class="actions push">
-        <button onclick="modal()">＋ Register meters</button
-        ><button class="primary" onclick="dispatch('READ', state.meters)">
-          ↻ Read fleet
-        </button>
+        <button data-act="register">＋ Register meters</button
+        ><button class="primary" data-act="read">↻ Read fleet</button>
       </div>
     </div>
     <div id="feedback" role="status"></div>
@@ -352,20 +350,18 @@
       <div class="row">
         <h2 id="title"></h2>
         <div class="actions push">
-          <button onclick="exportData('csv')">CSV ↓</button
-          ><button onclick="exportData('json')">JSON ↓</button
-          ><button onclick="print()">Print / PDF</button
+          <button data-act="csv">CSV ↓</button
+          ><button data-act="json">JSON ↓</button
+          ><button data-act="print">Print / PDF</button
           ><a href="/audit" download="audit.json">Full audit ↓</a>
         </div>
       </div>
       <div id="filters">
         <div class="row" id="run">
-          <input
-            id="search"
-            placeholder="Find serial, ID or endpoint"
-            oninput="resetPage()"
-          /><select id="dcu" onchange="resetPage()"></select
-          ><select id="health" onchange="resetPage()">
+          <input id="search" placeholder="Find serial, ID or endpoint" /><select
+            id="dcu"
+          ></select
+          ><select id="health">
             <option value="">All states</option>
             <option>Online</option>
             <option>Offline</option>
@@ -373,15 +369,8 @@
             <option>Unread</option>
             <option>OFF</option>
             <option>DG</option></select
-          ><button onclick="selectAll()">Select filtered</button
-          ><button
-            onclick="
-              chosen.clear();
-              render();
-            "
-          >
-            Clear
-          </button>
+          ><button data-act="all">Select filtered</button
+          ><button data-act="clear">Clear</button>
         </div>
         <div class="row">
           <b id="count"></b
@@ -390,16 +379,7 @@
             <option>CONNECT</option>
             <option>DISCONNECT</option>
             <option>SET_LOAD</option></select
-          ><button
-            class="primary"
-            onclick="
-              dispatch(
-                op.value,
-                state.meters.filter((m) => chosen.has(m.index)),
-              )
-            "
-          >
-            Run selected</button
+          ><button class="primary" data-act="run">Run selected</button
           ><small>Selection persists across filters</small>
         </div>
       </div>
@@ -551,7 +531,7 @@
         time(t.at(-1)?.time) +
         "</small></div><p>" +
         forecast +
-        '</p></article><article><div class=row><h2>Top alerts</h2><button class="push link" onclick="go(3)">View all →</button></div>' +
+        '</p></article><article><div class=row><h2>Top alerts</h2><button class="push link" data-act="go" data-id="3">View all →</button></div>' +
         (bars
           .map(
             ([f, n]) =>
@@ -666,7 +646,7 @@
         (schedule.interval === "PT10M" && !stopped
           ? " · Every 10 minutes"
           : "") +
-        ' · Local time</small><button class="primary" id="checkNowBtn" onclick="checkNow()" ' +
+        ' · Local time</small><button class="primary" id="checkNowBtn" data-act="check" ' +
         (stopped || running || state.busy
           ? 'disabled style="opacity:.65;cursor:default"'
           : "") +
@@ -716,9 +696,9 @@
           (t, i) =>
             '<button class="' +
             (i === view ? "active" : "") +
-            '" onclick="go(' +
+            '" data-act="go" data-id="' +
             i +
-            ')">' +
+            '">' +
             t +
             "</button>",
         )
@@ -830,14 +810,12 @@
                     i +
                     '" type=checkbox ' +
                     (chosen.has(i) ? "checked" : "") +
-                    ' onchange="this.checked?chosen.add(' +
+                    ' data-pick="' +
                     i +
-                    "):chosen.delete(" +
+                    '">',
+                  '<button class=link data-act="details" data-id="' +
                     i +
-                    ');render()">',
-                  '<button class=link onclick="details(' +
-                    i +
-                    ')">' +
+                    '">' +
                     esc(d.serialNo || "#" + i) +
                     "</button>",
                   esc(m.endpoint) + " / " + m.meterId,
@@ -863,14 +841,14 @@
                 ]
               : view === 2
                 ? [
-                    m.endpoint,
+                    esc(m.endpoint),
                     m.total,
                     m.online,
                     m.alerts,
                     time(m.last),
-                    "<button onclick=\"go(1);$('dcu').value='" +
-                      m.endpoint +
-                      "';render()\">Open meters</button>",
+                    '<button data-act="dcu" data-endpoint="' +
+                      esc(m.endpoint) +
+                      '">Open meters</button>',
                   ]
                 : [
                     new Date(m.time).toLocaleString(),
@@ -897,20 +875,20 @@
       $("page").innerHTML =
         "<button " +
         (!pg ? "disabled" : "") +
-        ' onclick="pg--;render()">Previous</button>Page ' +
+        ' data-act="prev">Previous</button>Page ' +
         (pg + 1) +
         " of " +
         Math.max(1, Math.ceil(rows.length / 20)) +
         "<button " +
         ((pg + 1) * 20 >= rows.length ? "disabled" : "") +
-        ' onclick="pg++;render()">Next</button>';
+        ' data-act="next">Next</button>';
     }
     function details(i) {
       let m = state.meters[i - 1];
       $("dialog").innerHTML =
-        '<button onclick="dialog.close()">Close</button> <button onclick="modal(' +
+        '<button data-act="close">Close</button> <button data-act="configure" data-id="' +
         i +
-        ')">Configure type</button><pre>' +
+        '">Configure type</button><pre>' +
         esc(JSON.stringify(m, null, 2)) +
         "</pre>";
       $("dialog").showModal();
@@ -935,7 +913,7 @@
         (i
           ? ""
           : 'DCU host:port<input name=endpoint required placeholder="192.168.1.110:990">First address<input name=first type=number value=1 required>Last address<input name=last type=number value=200 required>') +
-        '<button type=button onclick="dialog.close()">Cancel</button> <button class=primary>Save</button></form>';
+        '<button type=button data-act="close">Cancel</button> <button class=primary>Save</button></form>';
       $("dialog").querySelector("form").onsubmit = (e) => {
         e.preventDefault();
         let b = Object.fromEntries(new FormData(e.target));
@@ -978,7 +956,7 @@
       let value = $("dcu").value;
       $("dcu").innerHTML =
         '<option value="">All DCUs</option>' +
-        state.dcus.map((x) => "<option>" + x + "</option>").join("");
+        state.dcus.map((x) => "<option>" + esc(x) + "</option>").join("");
       $("dcu").value = value;
       render();
     }
@@ -1029,7 +1007,12 @@
         quote = (x) => {
           let s = typeof x === "object" ? JSON.stringify(x) : String(x ?? "");
           return (
-            '"' + (/^[=+@-]/.test(s) ? "'" : "") + s.replaceAll('"', '""') + '"'
+            '"' +
+            (typeof x === "string" && /^[\s\u0000-\u001f]*[=+@-]/.test(s)
+              ? "'"
+              : "") +
+            s.replaceAll('"', '""') +
+            '"'
           );
         };
       let data =
@@ -1044,6 +1027,60 @@
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }
+    $("search").oninput = resetPage;
+    $("health").onchange = $("dcu").onchange = resetPage;
+    document.addEventListener("change", ({ target }) => {
+      if (!target.matches("input[data-pick]")) return;
+      const id = Number(target.dataset.pick);
+      target.checked ? chosen.add(id) : chosen.delete(id);
+      render();
+    });
+    document.addEventListener("click", ({ target }) => {
+      const button = target.closest("button[data-act]");
+      if (!button || button.disabled || !state) return;
+      const { act, id, endpoint } = button.dataset;
+      switch (act) {
+        case "register":
+          return modal();
+        case "configure":
+          return modal(Number(id));
+        case "details":
+          return details(Number(id));
+        case "close":
+          return $("dialog").close();
+        case "go":
+          return go(Number(id));
+        case "read":
+          return dispatch("READ", state.meters);
+        case "run":
+          return dispatch(
+            $("op").value,
+            state.meters.filter((m) => chosen.has(m.index)),
+          );
+        case "all":
+          return selectAll();
+        case "clear":
+          chosen.clear();
+          return render();
+        case "prev":
+          pg--;
+          return render();
+        case "next":
+          pg++;
+          return render();
+        case "dcu":
+          go(1);
+          $("dcu").value = endpoint;
+          return render();
+        case "print":
+          return print();
+        case "csv":
+        case "json":
+          return exportData(act);
+        case "check":
+          return checkNow();
+      }
+    });
     refresh();
     setInterval(() => {
       if (!document.hidden && state?.monitor && $("checkEta")) {

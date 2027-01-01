@@ -7,3 +7,14 @@ node_modules/
 *.pem
 *.crt
 secrets/
+*.dpapi
+*.pfx
+*.p12
+*.inventory.json
+cloud.json
+monitor-profile/
+monitor-status.json
+provisioning.json
+first-fleet-result.json
+*.log
+*.zip

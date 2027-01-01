@@ -2,7 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { ingest } from "./engine.js";
+import { ingest, telemetry } from "./engine.js";
+test("Only documented fields and valid numeric measurements are retained", () => {
+  assert.deepEqual(
+    telemetry({
+      status: true,
+      serialNo: " NT01 ",
+      extra: "unrecognized",
+      gridReading: 1,
+      vphaseB: 236,
+      powerKW: Infinity,
+    }),
+    { status: true, serialNo: "NT01", gridReading: 1, vphaseB: 236 },
+  );
+  assert.equal(telemetry({ status: true, serialNo: [] }), null);
+  assert.equal(telemetry({ status: false }), null);
+});
 import { sample } from "./transport.js";
 import fs from "node:fs";
 test("voltage boundaries, integrity, stale readings and replacement", () => {
@@ -56,6 +71,17 @@ test(
         })
       ).json();
     let state = async () => await (await fetch(origin + "/state")).json();
+    const page = await fetch(origin);
+    assert.match(
+      page.headers.get("content-security-policy"),
+      /script-src 'nonce-/,
+    );
+    assert.doesNotMatch(await page.text(), /\son(?:click|change|input)=/i);
+    assert.equal(
+      (await fetch(origin + "/state", { method: "POST" })).status,
+      400,
+    );
+    assert.ok((await run("READ", [1, 1])).error);
     for (let n of [1000, 2000]) {
       let id = crypto.randomUUID(),
         ids = Array.from({ length: n }, (_, i) => i + 1);
@@ -68,6 +94,7 @@ test(
       assert.equal(result.success, n - Math.floor(n / 137));
       assert.equal(result.failed, Math.floor(n / 137));
       assert.deepEqual(await run("READ", ids, id), result);
+      assert.ok((await run("READ", [1], id)).error);
       let { events, ids: targets, ...summary } = result;
       let report = {
         ...summary,

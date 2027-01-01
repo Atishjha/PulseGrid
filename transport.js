@@ -112,6 +112,7 @@ export async function cloud() {
   socket.on("close", () => (ready = false));
   socket.on("error", () => (ready = false));
   socket.on("message", (t, b) => {
+    if (b.length > 1024 * 1024) return;
     try {
       let r = JSON.parse(b);
       pending.get(r.messageId)?.(t === topic ? r : null);

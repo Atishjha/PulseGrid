@@ -1,4 +1,5 @@
 import http from "node:http";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
@@ -10,8 +11,9 @@ const env = process.env,
   live = env.MODE === "cloud",
   port = Number(env.PORT || 4180),
   url = "http://127.0.0.1:" + port;
+class RequestError extends Error {}
 function check(ok, msg = "Invalid request") {
-  if (!ok) throw Error(msg);
+  if (!ok) throw new RequestError(msg);
 }
 check(["demo", "cloud"].includes(env.MODE || "demo"));
 const transport = live ? await cloud() : local(),
@@ -55,6 +57,7 @@ for (let j of history())
     log(j);
   }
 function register(endpoint, first, last, meterType) {
+  check(typeof endpoint === "string" && endpoint.length <= 106);
   let [host, p, ...extra] = endpoint.split(":");
   check(
     /^[a-zA-Z0-9.-]{1,100}$/.test(host) &&
@@ -156,10 +159,11 @@ if (!live && !meters.length) {
 }
 let busy = null;
 async function action(b) {
-  check(typeof b.id === "string" && /^[\da-f-]{36}$/.test(b.id));
-  let prev = db.prepare("SELECT json FROM audit WHERE id=?").get(b.id);
-  if (prev) return JSON.parse(prev.json);
-  check(!busy, "COMMAND_IN_PROGRESS");
+  check(
+    b &&
+      typeof b.id === "string" &&
+      /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(b.id),
+  );
   let { op, id, ids, endpoint, first, last, meterType } = b;
   check(
     [
@@ -177,6 +181,36 @@ async function action(b) {
       (role === "operator" && ["CONNECT", "SET_LOAD"].includes(op)),
     "Role denied",
   );
+  if (op === "CONFIGURE") check(Number.isSafeInteger(first) && first > 0);
+  else if (op !== "REGISTER")
+    check(
+      Array.isArray(ids) &&
+        ids.length > 0 &&
+        ids.length <= meters.length &&
+        ids.every(Number.isSafeInteger) &&
+        new Set(ids).size === ids.length,
+    );
+  const prev = db.prepare("SELECT json FROM audit WHERE id=?").get(id);
+  if (prev) {
+    const j = JSON.parse(prev.json);
+    check(
+      j.op === op &&
+        (op === "REGISTER"
+          ? j.endpoint === endpoint &&
+            j.first === first &&
+            j.last === last &&
+            j.meterType === meterType
+          : op === "CONFIGURE"
+            ? j.first === first && j.meterType === meterType
+            : JSON.stringify(j.ids) === JSON.stringify(ids) &&
+              (op !== "SET_LOAD" ||
+                (j.load.gridLoad === b.gridLoad &&
+                  j.load.dgLoad === b.dgLoad))),
+      "Request ID already used for a different operation",
+    );
+    return j;
+  }
+  check(!busy, "COMMAND_IN_PROGRESS");
   let j = {
     id,
     op,
@@ -259,11 +293,36 @@ http
   .createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Content-Type", "application/json");
     try {
       check(req.headers.host === "127.0.0.1:" + port);
+      check(!req.headers.origin || req.headers.origin === url);
+      check(
+        req.url === "/" ||
+          !req.headers["sec-fetch-site"] ||
+          ["same-origin", "none"].includes(req.headers["sec-fetch-site"]),
+      );
+      if (req.url !== "/run" && req.url !== "/monitor/check")
+        check(req.method === "GET");
+      if (req.url === "/favicon.ico") {
+        res.writeHead(204);
+        return res.end();
+      }
       if (req.url === "/") {
+        const nonce = randomBytes(18).toString("base64");
+        res.setHeader(
+          "Content-Security-Policy",
+          `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
+        );
         res.setHeader("Content-Type", "text/html; charset=utf-8");
-        return res.end(fs.readFileSync("index.html"));
+        return res.end(
+          fs
+            .readFileSync("index.html", "utf8")
+            .replace("<script>", '<script nonce="' + nonce + '">'),
+        );
       }
       res.setHeader("Content-Type", "application/json");
       let out;
@@ -290,7 +349,11 @@ http
             req.headers["content-type"] === "application/json",
         );
         check(!busy, "Wait for the current operation to finish.");
-        out = await panel.checkNow();
+        try {
+          out = await panel.checkNow();
+        } catch (e) {
+          throw new RequestError(e.message);
+        }
       } else {
         check(
           req.url === "/run" &&
@@ -298,17 +361,32 @@ http
             req.headers.origin === url &&
             req.headers["content-type"] === "application/json",
         );
-        let body = "";
+        let chunks = [],
+          size = 0;
         for await (let chunk of req) {
-          body += chunk;
-          check(body.length < 500000);
+          size += chunk.length;
+          check(size < 500000);
+          chunks.push(chunk);
         }
-        out = await action(JSON.parse(body));
+        let body;
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        } catch {
+          throw new RequestError("Invalid JSON");
+        }
+        out = await action(body);
       }
       res.end(JSON.stringify(out));
     } catch (e) {
-      res.statusCode = 400;
-      res.end(JSON.stringify({ error: e.message }));
+      res.statusCode = e instanceof RequestError ? 400 : 500;
+      res.end(
+        JSON.stringify({
+          error:
+            e instanceof RequestError
+              ? e.message
+              : "Operation failed. Check the audit before retrying.",
+        }),
+      );
     }
   })
   .listen(port, "127.0.0.1", () => {

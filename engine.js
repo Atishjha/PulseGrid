@@ -1,5 +1,35 @@
 import { setTimeout as sleep } from "node:timers/promises";
 const round = (x) => Math.round(x * 100) / 100;
+const numericFields = [
+  "gridReading",
+  "dgReading",
+  "gridLoad",
+  "dgLoad",
+  "powerKW",
+  "powerKva",
+  "powerFactor",
+  "frequency",
+  ...["R", "Y", "B"].flatMap((p) =>
+    ["vphase", "cphase", "kwphase", "kvaPhase", "pfactor"].map((k) => k + p),
+  ),
+];
+export function telemetry(raw) {
+  if (!raw || raw.status !== true || Array.isArray(raw)) return null;
+  const result = { status: true };
+  for (const key of numericFields)
+    if (Number.isFinite(raw[key])) result[key] = raw[key];
+  for (const key of ["serialNo", "energySource", "meterStatus"]) {
+    if (raw[key] == null) continue;
+    if (typeof raw[key] !== "string" || raw[key].length > 128) return null;
+    result[key] = raw[key].trim();
+  }
+  if (
+    (typeof raw.timestamp === "string" && raw.timestamp.length < 64) ||
+    Number.isFinite(raw.timestamp)
+  )
+    result.timestamp = raw.timestamp;
+  return result;
+}
 export function ingest(m, d, ts = Date.now()) {
   if (ts <= m.ts) {
     m.backfills = (m.backfills || 0) + 1;
@@ -87,7 +117,9 @@ export async function execute(rows, op, load, transport, progress, opts) {
           r.messageId === req.messageId &&
           r.endpoint === req.endpoint &&
           r.opType === op &&
-          Array.isArray(r.meters);
+          Array.isArray(r.meters) &&
+          r.meters.length <= group.length &&
+          new Set(r.meters.map((x) => x?.meterId)).size === r.meters.length;
         if (valid) {
           times.push(elapsed);
           replies++;
@@ -108,7 +140,7 @@ export async function execute(rows, op, load, transport, progress, opts) {
         events.push(event);
         group = group.filter((m) => {
           let item = answer.get(m.meterId),
-            d = item?.data;
+            d = telemetry(item?.data);
           if (
             !d ||
             d.status !== true ||
@@ -116,13 +148,18 @@ export async function execute(rows, op, load, transport, progress, opts) {
           )
             return true;
           if (op === "READ") {
+            if (!numericFields.some((key) => Object.hasOwn(d, key)))
+              return true;
             let raw = d.timestamp ?? r.timestamp,
               ts =
                 typeof raw === "number"
                   ? raw < 1e12
                     ? raw * 1000
                     : raw
-                  : Date.parse(raw);
+                  : typeof raw === "string"
+                    ? Date.parse(raw)
+                    : NaN;
+            if (Number.isFinite(ts) && ts > Date.now() + 300000) return true;
             let flags = ingest(m, d, Number.isFinite(ts) ? ts : Date.now());
             if (flags.length) event.flags[m.meterId] = flags;
             if (flags.includes("DATA_BACKFILL")) return true;
