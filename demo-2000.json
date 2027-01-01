@@ -1,0 +1,40 @@
+{
+  "id": "0fed9e75-4f8e-41e5-b940-90dc1a414982",
+  "op": "READ",
+  "role": "admin",
+  "time": 1798789766209,
+  "status": "Partial",
+  "mode": "Demo",
+  "total": 2000,
+  "load": null,
+  "opts": {
+    "batch": 100,
+    "rate": 40,
+    "workers": 8
+  },
+  "ms": 1818.89,
+  "success": 1986,
+  "failed": 14,
+  "messages": 49,
+  "replies": 44,
+  "retries": 29,
+  "metersSec": 1091.88,
+  "msgSec": 26.94,
+  "p50": 45.03,
+  "p95": 63.65,
+  "p99": 67.09,
+  "faults": 62,
+  "wallMs": 1837.6046999999999,
+  "runAt": "2027-01-01T07:49:28.048Z",
+  "runtime": "v26.15.1",
+  "platform": "win32",
+  "flags": {
+    "SUSPECTED_FAULTY R": 20,
+    "NO_RESPONSE": 14,
+    "FROZEN": 12,
+    "ABNORMAL_CONSUMPTION": 9,
+    "READING_ROLLBACK": 7,
+    "SUSPECTED_FAULTY Y": 10,
+    "SUSPECTED_FAULTY B": 10
+  }
+}

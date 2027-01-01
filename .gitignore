@@ -1,0 +1,9 @@
+*.db*
+.env*
+node_modules/
+
+!.env.example
+*.key
+*.pem
+*.crt
+secrets/

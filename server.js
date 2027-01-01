@@ -1,0 +1,262 @@
+import http from "node:http";
+import fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { spawn } from "node:child_process";
+import { local, cloud, types, sample } from "./transport.js";
+import { execute, ingest } from "./engine.js";
+if (!process.env.TEST_MEMORY && fs.existsSync(".env")) process.loadEnvFile();
+const env = process.env,
+  live = env.MODE === "cloud",
+  port = Number(env.PORT || 4180),
+  url = "http://127.0.0.1:" + port;
+function check(ok, msg = "Invalid request") {
+  if (!ok) throw Error(msg);
+}
+check(["demo", "cloud"].includes(env.MODE || "demo"));
+const transport = live ? await cloud() : local(),
+  site = live ? env.SITE + "-" + env.CLIENT : "demo",
+  role = live ? env.ROLE || "reader" : "admin";
+const opts = {
+  batch: Number(env.BATCH || 100),
+  rate: Number(env.RATE || (live ? 2 : 40)),
+  workers: Number(env.WORKERS || 8),
+};
+for (let n of Object.values(opts))
+  check(Number.isInteger(n) && n > 0 && n <= 200, "Invalid limits");
+const db = new DatabaseSync(
+  env.TEST_MEMORY === "1"
+    ? ":memory:"
+    : (env.DATA_DIR || ".") + "/" + site + ".db",
+);
+db.exec(
+  "CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY,json TEXT);CREATE TABLE IF NOT EXISTS audit(id TEXT PRIMARY KEY,json TEXT)",
+);
+let state = JSON.parse(
+  db.prepare("SELECT json FROM state").get()?.json || "null",
+) || { meters: [], dcus: [], trend: [] };
+const { meters, dcus, trend } = state;
+const save = () =>
+  db
+    .prepare("INSERT OR REPLACE INTO state VALUES(1,?)")
+    .run(JSON.stringify(state));
+const log = (j) =>
+  db
+    .prepare("INSERT OR REPLACE INTO audit VALUES(?,?)")
+    .run(j.id, JSON.stringify(j));
+const history = (limit = 60) =>
+  db
+    .prepare("SELECT json FROM audit ORDER BY rowid DESC LIMIT ?")
+    .all(limit)
+    .map((x) => JSON.parse(x.json));
+for (let j of history())
+  if (j.status === "Running") {
+    j.status = "Interrupted • verify";
+    log(j);
+  }
+function register(endpoint, first, last, meterType) {
+  let [host, p, ...extra] = endpoint.split(":");
+  check(
+    /^[a-zA-Z0-9.-]{1,100}$/.test(host) &&
+      !extra.length &&
+      /^[1-9]\d*$/.test(p) &&
+      +p <= 65535 &&
+      types.includes(meterType),
+  );
+  check(
+    [first, last].every(Number.isInteger) &&
+      first >= 1 &&
+      last <= 255 &&
+      first <= last,
+  );
+  let existing = meters.filter((m) => m.endpoint === endpoint);
+  check(
+    !existing.some((m) => m.meterId >= first && m.meterId <= last) &&
+      existing.length + last - first + 1 <= 200,
+    "Duplicate address or DCU over 200 meters",
+  );
+  if (!dcus.includes(endpoint)) dcus.push(endpoint);
+  for (let meterId = first; meterId <= last; meterId++)
+    meters.push({
+      index: meters.length + 1,
+      endpoint,
+      meterId,
+      meterType,
+      flags: [],
+    });
+}
+function record() {
+  trend.push({
+    time: Date.now(),
+    kw: meters.reduce(
+      (s, m) =>
+        s + (m.online && Number.isFinite(m.data?.powerKW) ? m.data.powerKW : 0),
+      0,
+    ),
+  });
+  if (trend.length > 40) trend.shift();
+}
+if (!live && !meters.length) {
+  for (let i = 0; i < 10; i++)
+    register("192.168.1." + (100 + i) + ":990", 1, 200, types[i % 6]);
+  for (let i = 0; i < 24; i++) {
+    for (let m of meters) {
+      if (m.index % 137 === 0) {
+        m.online = false;
+        m.flags = ["NO_RESPONSE"];
+        continue;
+      }
+      let d = sample(m, i * 0.5);
+      d.powerKW *= 0.85 + 0.12 * Math.sin(i * 0.6) + 0.05 * Math.cos(i * 1.7);
+      ingest(m, d, Date.now() - (24 - i) * 60000);
+    }
+    record();
+    trend.at(-1).time -= (24 - i) * 60000;
+  }
+  save();
+}
+let busy = null;
+async function action(b) {
+  check(typeof b.id === "string" && /^[\da-f-]{36}$/.test(b.id));
+  let prev = db.prepare("SELECT json FROM audit WHERE id=?").get(b.id);
+  if (prev) return JSON.parse(prev.json);
+  check(!busy, "COMMAND_IN_PROGRESS");
+  let { op, id, ids, endpoint, first, last, meterType } = b;
+  check(
+    [
+      "READ",
+      "CONNECT",
+      "DISCONNECT",
+      "SET_LOAD",
+      "REGISTER",
+      "CONFIGURE",
+    ].includes(op),
+  );
+  check(
+    op === "READ" ||
+      role === "admin" ||
+      (role === "operator" && ["CONNECT", "SET_LOAD"].includes(op)),
+    "Role denied",
+  );
+  let j = {
+    id,
+    op,
+    role,
+    time: Date.now(),
+    status: "Running",
+    mode: live ? "Cloud" : "Demo",
+  };
+  if (op === "REGISTER" || op === "CONFIGURE") {
+    if (op === "REGISTER") register(endpoint, first, last, meterType);
+    else {
+      check(types.includes(meterType) && meters[first - 1]);
+      let m = meters[first - 1];
+      endpoint = m.endpoint;
+      last = first;
+      m.meterType = meterType;
+    }
+    Object.assign(j, {
+      endpoint,
+      first,
+      last,
+      meterType,
+      status: "Complete",
+      total: last - first + 1,
+    });
+    save();
+    log(j);
+    return j;
+  }
+  check(!live || transport.status === "MQTT online", "MQTT unavailable");
+  let selected = new Set(ids),
+    rows = meters.filter((m) => selected.has(m.index));
+  check(rows.length && rows.length === selected.size);
+  let load = null;
+  if (op === "SET_LOAD") {
+    check(
+      [b.gridLoad, b.dgLoad].every(
+        (n) => Number.isFinite(n) && n > 0 && n <= 1000,
+      ),
+    );
+    check(
+      !live || env.LOAD_SCHEMA === "gridLoad,dgLoad",
+      "Confirm SET_LOAD format in .env",
+    );
+    load = { gridLoad: b.gridLoad, dgLoad: b.dgLoad };
+  }
+  busy = { done: 0, total: rows.length, op };
+  Object.assign(j, { total: rows.length, load, ids, status: "Running", opts });
+  try {
+    log(j);
+    Object.assign(j, await execute(rows, op, load, transport, busy, opts));
+    j.status = j.failed
+      ? op === "READ"
+        ? "Partial"
+        : "Verify control"
+      : "Complete";
+    record();
+    db.exec("BEGIN");
+    save();
+    log(j);
+    db.exec("COMMIT");
+    return j;
+  } catch (e) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    j.status = "Interrupted • verify";
+    log(j);
+    throw Error("Operation interrupted");
+  } finally {
+    busy = null;
+  }
+}
+http
+  .createServer(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Frame-Options", "DENY");
+    try {
+      check(req.headers.host === "127.0.0.1:" + port);
+      if (req.url === "/") {
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        return res.end(fs.readFileSync("index.html"));
+      }
+      res.setHeader("Content-Type", "application/json");
+      let out;
+      if (req.url === "/state")
+        out = {
+          ...state,
+          busy,
+          role,
+          types,
+          site,
+          live,
+          opts,
+          status: transport.status,
+          jobs: history().map(({ events, ids, ...j }) => j),
+        };
+      else if (req.url === "/audit") out = history(-1);
+      else if (req.url === "/progress") out = { busy };
+      else {
+        check(
+          req.url === "/run" &&
+            req.method === "POST" &&
+            req.headers.origin === url &&
+            req.headers["content-type"] === "application/json",
+        );
+        let body = "";
+        for await (let chunk of req) {
+          body += chunk;
+          check(body.length < 500000);
+        }
+        out = await action(JSON.parse(body));
+      }
+      res.end(JSON.stringify(out));
+    } catch (e) {
+      res.statusCode = 400;
+      res.end(JSON.stringify({ error: e.message }));
+    }
+  })
+  .listen(port, "127.0.0.1", () => {
+    console.log(url, transport.status);
+    if (process.argv.includes("--open"))
+      spawn("explorer.exe", [url], { windowsHide: true });
+  });
+
