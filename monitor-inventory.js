@@ -61,7 +61,18 @@ export function checkFleet(meters, gateways) {
   if (unique.size !== 2000) throw Error("incomplete");
   return meters;
 }
-export async function inventory(page) {
+export function counts(gatewayText, meterText) {
+  function total(text, pattern) {
+    const match = text.match(pattern);
+    if (!match) throw Error("schema");
+    return Number(match[1].replaceAll(",", ""));
+  }
+  return {
+    gateways: total(gatewayText, /\b([\d,]+)\s+gateway endpoints?\b/i),
+    meters: total(meterText, /\b([\d,]+)\s+meters? linked\b/i),
+  };
+}
+export async function inventory(page, report = () => {}) {
   page.setDefaultTimeout(15000);
   async function visit(path, heading) {
     await page.goto("https://naineet.in/user/" + path, {
@@ -90,8 +101,6 @@ export async function inventory(page) {
   if (!site.includes("Wave City") || !site.includes("DEP-2027-01-01-7594"))
     throw Error("account");
   const gatewayText = await visit("gateways", "My Gateways");
-  if (/\b0 gateway endpoints\b|No gateways available/i.test(gatewayText))
-    return null;
   const gateways = new Set(gatewayText.match(hostPort) || []);
   async function more() {
     const next = page
@@ -113,26 +122,20 @@ export async function inventory(page) {
       [])
       gateways.add(ep);
   const meterText = await visit("meters", "My Smart Meters");
-  if (/No meters found|\b0 meters linked/i.test(meterText)) return null;
-  if (!/\b2,?000 meters linked/i.test(meterText)) {
-    if (/\d meters linked/i.test(meterText)) return null;
-    throw Error("schema");
-  }
+  const snapshot = counts(gatewayText, meterText);
+  report(snapshot);
+  if (!snapshot.gateways || snapshot.meters < 2000) return null;
+  if (snapshot.meters !== 2000) throw Error("schema");
   const meters = [];
   for (let n = 0; n < 250; n++) {
-    const tables = await page
-      .locator("main table")
-      .evaluateAll((ts) =>
-        ts.map((t) => ({
-          headers: Array.from(
-            t.querySelectorAll("thead th"),
-            (x) => x.innerText,
-          ),
-          body: Array.from(t.querySelectorAll("tbody tr"), (r) =>
-            Array.from(r.cells, (c) => c.innerText),
-          ),
-        })),
-      );
+    const tables = await page.locator("main table").evaluateAll((ts) =>
+      ts.map((t) => ({
+        headers: Array.from(t.querySelectorAll("thead th"), (x) => x.innerText),
+        body: Array.from(t.querySelectorAll("tbody tr"), (r) =>
+          Array.from(r.cells, (c) => c.innerText),
+        ),
+      })),
+    );
     const rows = parseRows(tables);
     if (!rows.length) throw Error("schema");
     meters.push(...rows);

@@ -93,13 +93,22 @@ async function main() {
     let ctx;
     try {
       ctx = await openProfile();
-      const meters = await inventory(ctx.pages()[0] || (await ctx.newPage()));
+      const meters = await inventory(
+        ctx.pages()[0] || (await ctx.newPage()),
+        (snapshot) => {
+          save("provisioning.json", {
+            ...snapshot,
+            observed: new Date().toISOString(),
+          });
+        },
+      );
       if (!meters) return status("waiting");
       save(file, { site, meters });
     } finally {
       await ctx?.close();
     }
   }
+  status("reading");
   let state;
   try {
     state = await local("state");

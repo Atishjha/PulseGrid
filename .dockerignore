@@ -2,5 +2,6 @@
 !package*.json
 !engine.js
 !server.js
+!provisioning.js
 !transport.js
 !index.html

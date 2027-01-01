@@ -25,3 +25,19 @@ test("Wave City import requires exactly 2000 unique addresses on assigned DCUs",
     ]),
   );
 });
+import { counts } from "./monitor-inventory.js";
+test("portal counts are independent of allocation and missing data", () => {
+  assert.deepEqual(
+    counts("0 gateway endpoints", "0 meters linked to your key"),
+    { gateways: 0, meters: 0 },
+  );
+  assert.deepEqual(
+    counts("1 gateway endpoint", "123 meters linked to your key"),
+    { gateways: 1, meters: 123 },
+  );
+  assert.deepEqual(
+    counts("12 gateway endpoints", "2,000 meters linked to your key"),
+    { gateways: 12, meters: 2000 },
+  );
+  assert.throws(() => counts("Unknown", "2000 assigned"));
+});

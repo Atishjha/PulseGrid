@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
 import { local, cloud, types, sample } from "./transport.js";
 import { execute, ingest } from "./engine.js";
+import { monitorPanel } from "./provisioning.js";
 if (!process.env.TEST_MEMORY && fs.existsSync(".env")) process.loadEnvFile();
 const env = process.env,
   live = env.MODE === "cloud",
@@ -247,6 +248,13 @@ async function action(b) {
     busy = null;
   }
 }
+const panel =
+  live &&
+  env.SITE === "wavecity" &&
+  env.DATA_DIR &&
+  process.platform === "win32"
+    ? monitorPanel(env.DATA_DIR)
+    : null;
 http
   .createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -269,6 +277,7 @@ http
           live,
           opts,
           status: transport.status,
+          monitor: panel?.(),
           jobs: history().map(({ events, ids, ...j }) => j),
         };
       else if (req.url === "/audit") out = history(-1);

@@ -276,6 +276,51 @@
         break-inside: avoid;
       }
     }
+    #provision {
+      margin: 18px 0;
+      border-top: 3px solid #008977;
+    }
+    .monitorGrid {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr 1fr 1fr;
+      gap: 22px;
+      margin-top: 18px;
+    }
+    .monitorGrid section + section {
+      border-left: 1px solid #e1e9ed;
+      padding-left: 22px;
+    }
+    .monitorGrid b {
+      display: block;
+      font-size: 22px;
+      letter-spacing: -0.5px;
+      margin: 5px 0;
+      font-variant-numeric: tabular-nums;
+    }
+    #provision p {
+      margin: 14px 0 0;
+      color: #9c490c;
+    }
+    #provision .bar div {
+      background: #008977;
+    }
+    @media (max-width: 900px) {
+      .monitorGrid {
+        grid-template-columns: 1fr 1fr;
+      }
+      .monitorGrid section + section {
+        border: none;
+        padding: 0;
+      }
+    }
+    @media (max-width: 460px) {
+      .monitorGrid {
+        gap: 14px;
+      }
+      .monitorGrid b {
+        font-size: 17px;
+      }
+    }
   </style>
   <header>
     <strong><b>ϟ</b> PulseGrid</strong>
@@ -296,6 +341,11 @@
       </div>
     </div>
     <div id="feedback" role="status"></div>
+    <article
+      id="provision"
+      hidden
+      aria-label="Wave City provisioning"
+    ></article>
     <section id="summary"></section>
     <div id="metrics"></div>
     <article>
@@ -517,7 +567,113 @@
         "</article></div>"
       );
     }
+    function showMonitor() {
+      const el = $("provision"),
+        m = state?.monitor;
+      el.hidden = !!view || !m;
+      if (el.hidden) return;
+      const now = Date.now(),
+        schedule = m.schedule,
+        finished = m.code === "finished";
+      const next = Date.parse(schedule.next),
+        seconds = Math.ceil((next - now) / 1000);
+      const stopped = finished || schedule.state === "Disabled";
+      const stale =
+        !finished && (!m.observed || now - Date.parse(m.observed) > 720000);
+      const issue = !["waiting", "reading", "finished"].includes(m.code);
+      const running = schedule.state === "Running";
+      const label = finished
+        ? "Read finished"
+        : stopped
+          ? "Paused"
+          : running
+            ? "Checking Naineet"
+            : issue
+              ? "Check required"
+              : stale
+                ? "Stale counts"
+                : m.code === "reading"
+                  ? "Reading fleet"
+                  : "Awaiting provisioning";
+      const clock = (t) =>
+        t ? new Date(t).toLocaleTimeString("en-GB", { hour12: false }) : "—";
+      const date = (t) =>
+        t
+          ? new Date(t).toLocaleDateString(undefined, {
+              day: "numeric",
+              month: "short",
+            })
+          : "No check recorded";
+      const eta =
+        seconds > 0
+          ? "In " +
+            Math.floor(seconds / 60) +
+            "m " +
+            String(seconds % 60).padStart(2, "0") +
+            "s"
+          : "Updating schedule…";
+      const cell = (title, value, note) =>
+        "<section><small>" +
+        title +
+        "</small><b>" +
+        value +
+        "</b><small>" +
+        note +
+        "</small></section>";
+      const pct = Number.isInteger(m.meters)
+        ? Math.min(100, m.meters / 20)
+        : null;
+      const note = issue
+        ? m.message
+        : stale
+          ? "Last verified counts shown. Waiting for a fresh portal check."
+          : "";
+      el.innerHTML =
+        '<div class="row"><h2>Wave City · Provisioning</h2><span class="tag ' +
+        (issue || stale || (stopped && !finished) ? "warn" : "") +
+        '">' +
+        label +
+        '</span><small class="push">' +
+        esc(schedule.state) +
+        (schedule.interval === "PT10M" && !stopped
+          ? " · Every 10 minutes"
+          : "") +
+        ' · Local time</small></div><div class="monitorGrid">' +
+        cell(
+          "Provisioned meters",
+          (pct === null ? "—" : fmt(m.meters)) + " / 2,000",
+          '<div class="bar"><div style="width:' +
+            (pct ?? 0) +
+            '%"></div></div>',
+        ) +
+        cell(
+          "Linked gateways",
+          Number.isInteger(m.gateways) ? fmt(m.gateways) : "—",
+          "Naineet endpoints",
+        ) +
+        cell("Last check", clock(m.checked), date(m.checked)) +
+        cell(
+          "Next scheduled check",
+          stopped || !(seconds > 0) ? "—" : clock(next),
+          stopped
+            ? "Stopped"
+            : schedule.state === "Unavailable"
+              ? "Schedule unavailable"
+              : eta,
+        ) +
+        "</div>" +
+        (note || issue || stale
+          ? "<p>" +
+            esc(note || "Monitor status unavailable.") +
+            " Counts verified " +
+            date(m.observed) +
+            " " +
+            clock(m.observed) +
+            "</p>"
+          : "");
+    }
     function render() {
+      showMonitor();
       let { meters, dcus, jobs, status, role, opts } = state;
       $("nav").innerHTML = tabs
         .map(
@@ -853,6 +1009,12 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }
     refresh();
+    setInterval(() => {
+      if (!document.hidden && state?.monitor) showMonitor();
+    }, 1000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && !working) refresh();
+    });
     setInterval(() => {
       if (
         !working &&
