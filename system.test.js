@@ -20,6 +20,19 @@ test("Only documented fields and valid numeric measurements are retained", () =>
 });
 import { sample } from "./transport.js";
 import fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { allowed } from "./auth.js";
+test("Cloud role ceiling and interactive permissions", () => {
+  assert.deepEqual(allowed("admin", "reader"), ["READ"]);
+  assert.deepEqual(allowed("operator", "admin"), [
+    "READ",
+    "CONNECT",
+    "SET_LOAD",
+  ]);
+  assert.deepEqual(allowed("viewer", "admin"), []);
+  assert.deepEqual(allowed("monitor", "admin"), ["READ"]);
+});
 test("voltage boundaries, integrity, stale readings and replacement", () => {
   let m = { index: 1, meterType: "HPL_THREE" },
     d = { ...sample(m), vphaseR: 200, vphaseB: 240 };
@@ -48,30 +61,119 @@ test(
   "fleet benchmark, lock, replay, controls and registration",
   { timeout: 20000 },
   async (t) => {
+    const authDir = fs.mkdtempSync(join(tmpdir(), "pulse-test-"));
     let child = spawn(process.execPath, ["server.js"], {
       env: {
         ...process.env,
         MODE: "demo",
         PORT: "49178",
         TEST_MEMORY: "1",
+        TEST_AUTH_DIR: authDir,
         BATCH: "100",
         WORKERS: "8",
         RATE: "40",
       },
     });
-    t.after(() => child.kill());
+    t.after(async () => {
+      if (child.exitCode === null) {
+        child.kill();
+        await once(child, "exit");
+      }
+      fs.rmSync(authDir, { recursive: true, force: true, maxRetries: 3 });
+    });
     await once(child.stdout, "data");
     let origin = "http://127.0.0.1:49178";
+    const post = (path, data, cookie = "") =>
+      fetch(origin + path, {
+        method: "POST",
+        headers: { origin, cookie, "content-type": "application/json" },
+        body: JSON.stringify(data),
+      });
+    assert.equal((await fetch(origin + "/state")).status, 401);
+    assert.equal((await fetch(origin + "/audit")).status, 401);
+    const passwords = {
+      admin: crypto.randomUUID(),
+      operator: crypto.randomUUID(),
+      viewer: crypto.randomUUID(),
+    };
+    const code = fs.readFileSync(join(authDir, "setup-code.txt"), "utf8");
+    assert.equal((await post("/setup", { code, ...passwords })).status, 200);
+    assert.equal(fs.existsSync(join(authDir, "setup-code.txt")), false);
+    assert.equal((await post("/setup", { code, ...passwords })).status, 403);
+    async function login(username) {
+      const response = await post("/login", {
+        username,
+        password: passwords[username],
+      });
+      assert.equal(response.status, 200);
+      const header = response.headers.get("set-cookie");
+      assert.match(header, /HttpOnly; Secure; SameSite=Strict/);
+      return header.split(";")[0];
+    }
+    const cookie = await login("admin"),
+      viewer = await login("viewer"),
+      operator = await login("operator");
+    assert.equal(
+      (
+        await post("/login", {
+          username: "admin",
+          password: crypto.randomUUID(),
+        })
+      ).status,
+      401,
+    );
+    assert.equal(
+      (
+        await post(
+          "/account",
+          { username: "admin", enabled: false, current: passwords.admin },
+          cookie,
+        )
+      ).status,
+      403,
+    );
+    const command = (op) => ({ id: crypto.randomUUID(), op, ids: [1] });
+    assert.equal((await post("/run", command("READ"), viewer)).status, 403);
+    assert.equal(
+      (await post("/run", command("DISCONNECT"), operator)).status,
+      403,
+    );
+    assert.equal(
+      (await post("/run", command("CONNECT"), operator)).status,
+      200,
+    );
+    assert.equal(
+      (await fetch(origin + "/accounts", { headers: { cookie: operator } }))
+        .status,
+      403,
+    );
+    assert.equal(
+      (
+        await post(
+          "/account",
+          { username: "operator", enabled: false, current: passwords.admin },
+          cookie,
+        )
+      ).status,
+      200,
+    );
+    assert.equal((await post("/run", command("READ"), operator)).status, 401);
+    await post("/logout", {}, viewer);
+    assert.equal(
+      (await fetch(origin + "/state", { headers: { cookie: viewer } })).status,
+      401,
+    );
     let run = async (op, ids = [1], id = crypto.randomUUID(), extra = {}) =>
       (
         await fetch(origin + "/run", {
           method: "POST",
-          headers: { origin, "content-type": "application/json" },
+          headers: { origin, cookie, "content-type": "application/json" },
           body: JSON.stringify({ op, ids, id, ...extra }),
         })
       ).json();
-    let state = async () => await (await fetch(origin + "/state")).json();
-    const page = await fetch(origin);
+    let state = async () =>
+      await (await fetch(origin + "/state", { headers: { cookie } })).json();
+    const page = await fetch(origin, { headers: { cookie } });
     assert.match(
       page.headers.get("content-security-policy"),
       /script-src 'nonce-/,
@@ -135,5 +237,23 @@ test(
     );
     assert.ok((await run("REGISTER", [], crypto.randomUUID(), args)).error);
     assert.equal((await state()).meters.length, 2200);
+    assert.equal(
+      (
+        await post(
+          "/account",
+          {
+            username: "admin",
+            password: crypto.randomUUID(),
+            current: passwords.admin,
+          },
+          cookie,
+        )
+      ).status,
+      200,
+    );
+    assert.equal(
+      (await fetch(origin + "/state", { headers: { cookie } })).status,
+      401,
+    );
   },
 );

@@ -74,6 +74,11 @@ function status(code, alert = false, result = null) {
 const local = async (url) =>
   (
     await fetch("http://127.0.0.1:4181/" + url, {
+      headers: {
+        authorization:
+          "Bearer " + fs.readFileSync(path("monitor.token"), "utf8"),
+      },
+      redirect: "error",
       signal: AbortSignal.timeout(5000),
     })
   ).json();
@@ -127,7 +132,7 @@ async function main() {
   }
   if (
     !state?.live ||
-    state.role !== "reader" ||
+    state.role !== "monitor" ||
     state.site !== site ||
     state.status !== "MQTT online" ||
     state.meters.length !== 2000

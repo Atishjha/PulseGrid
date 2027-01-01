@@ -6,12 +6,21 @@ const dir = join(process.env.LOCALAPPDATA, "PulseGrid");
 const json = (name) =>
   JSON.parse(readFileSync(join(dir, name), "utf8").replace(/^\uFEFF/, ""));
 const cfg = json("cloud.json");
-const s = await (await fetch(origin + "/state")).json();
+const authorization =
+  "Bearer " + readFileSync(join(dir, "monitor.token"), "utf8");
+const local = async (path) =>
+  (
+    await fetch(origin + path, {
+      headers: { authorization },
+      redirect: "error",
+    })
+  ).json();
+const s = await local("/state");
 if (
   cfg.site !== "wavecity" ||
   !s.live ||
   s.site !== cfg.site + "-" + cfg.client ||
-  s.role !== "reader" ||
+  s.role !== "monitor" ||
   s.busy ||
   s.status !== "MQTT online" ||
   s.meters.length !== 2000
@@ -27,11 +36,12 @@ if (
 )
   throw Error("Inventory mismatch");
 const fleetId = "0d3014dd-9707-4ed0-ab97-d2929f1587bd";
-const audit = await (await fetch(origin + "/audit")).json();
+const audit = await local("/audit");
 async function read(ids, id) {
   const response = await fetch(origin + "/run", {
     method: "POST",
-    headers: { origin, "content-type": "application/json" },
+    headers: { origin, authorization, "content-type": "application/json" },
+    redirect: "error",
     body: JSON.stringify({ op: "READ", ids, id }),
     signal: AbortSignal.timeout(3600000),
   });
@@ -41,7 +51,7 @@ async function read(ids, id) {
 let result = audit.find((j) => j.op === "READ" && j.total === 2000);
 if (!result) {
   const probe = await read([s.meters[0].index], crypto.randomUUID());
-  const m = (await (await fetch(origin + "/state")).json()).meters[0];
+  const m = (await local("/state")).meters[0];
   if (
     probe.success !== 1 ||
     !m.online ||

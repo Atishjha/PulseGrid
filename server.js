@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { local, cloud, types, sample } from "./transport.js";
 import { execute, ingest } from "./engine.js";
 import { monitorPanel } from "./provisioning.js";
+import { accounts, AuthError } from "./auth.js";
 if (!process.env.TEST_MEMORY && fs.existsSync(".env")) process.loadEnvFile();
 const env = process.env,
   live = env.MODE === "cloud",
@@ -18,7 +19,9 @@ function check(ok, msg = "Invalid request") {
 check(["demo", "cloud"].includes(env.MODE || "demo"));
 const transport = live ? await cloud() : local(),
   site = live ? env.SITE + "-" + env.CLIENT : "demo",
-  role = live ? env.ROLE || "reader" : "admin";
+  limit = live ? env.ROLE || "reader" : "admin";
+check(["reader", "admin", "operator"].includes(limit));
+const auth = accounts(port, live, limit);
 const opts = {
   batch: Number(env.BATCH || 100),
   rate: Number(env.RATE || (live ? 2 : 40)),
@@ -158,7 +161,8 @@ if (!live && !meters.length) {
   save();
 }
 let busy = null;
-async function action(b) {
+async function action(b, actor) {
+  const { role, username } = actor;
   check(
     b &&
       typeof b.id === "string" &&
@@ -175,12 +179,7 @@ async function action(b) {
       "CONFIGURE",
     ].includes(op),
   );
-  check(
-    op === "READ" ||
-      role === "admin" ||
-      (role === "operator" && ["CONNECT", "SET_LOAD"].includes(op)),
-    "Role denied",
-  );
+  if (!actor.ops.includes(op)) throw new AuthError(403, "Role denied");
   if (op === "CONFIGURE") check(Number.isSafeInteger(first) && first > 0);
   else if (op !== "REGISTER")
     check(
@@ -193,6 +192,8 @@ async function action(b) {
   const prev = db.prepare("SELECT json FROM audit WHERE id=?").get(id);
   if (prev) {
     const j = JSON.parse(prev.json);
+    if (j.username !== username)
+      throw new AuthError(403, "Request belongs to another account");
     check(
       j.op === op &&
         (op === "REGISTER"
@@ -215,6 +216,7 @@ async function action(b) {
     id,
     op,
     role,
+    username,
     time: Date.now(),
     status: "Running",
     mode: live ? "Cloud" : "Demo",
@@ -305,8 +307,16 @@ http
           !req.headers["sec-fetch-site"] ||
           ["same-origin", "none"].includes(req.headers["sec-fetch-site"]),
       );
-      if (req.url !== "/run" && req.url !== "/monitor/check")
-        check(req.method === "GET");
+      const authRoute = ["/setup", "/login", "/logout", "/account"].includes(
+        req.url,
+      );
+      if (authRoute || req.url === "/run" || req.url === "/monitor/check") {
+        check(
+          req.method === "POST" &&
+            req.headers.origin === url &&
+            req.headers["content-type"] === "application/json",
+        );
+      } else check(req.method === "GET");
       if (req.url === "/favicon.ico") {
         res.writeHead(204);
         return res.end();
@@ -320,17 +330,60 @@ http
         res.setHeader("Content-Type", "text/html; charset=utf-8");
         return res.end(
           fs
-            .readFileSync("index.html", "utf8")
+            .readFileSync(
+              auth.identify(req) ? "index.html" : "login.html",
+              "utf8",
+            )
             .replace("<script>", '<script nonce="' + nonce + '">'),
         );
       }
-      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/session")
+        return res.end(
+          JSON.stringify({
+            setup: auth.needsSetup(),
+            signedIn: !!auth.identify(req),
+            live,
+          }),
+        );
+      const actor = auth.identify(req);
+      if (!actor && !authRoute) throw new AuthError(401, "Sign in required");
+      const role = actor?.role;
+      if (authRoute) {
+        let payload = "";
+        req.setEncoding("utf8");
+        for await (const chunk of req) {
+          payload += chunk;
+          check(payload.length <= 8192);
+        }
+        let data;
+        try {
+          data = JSON.parse(payload);
+        } catch {
+          throw new RequestError("Invalid JSON");
+        }
+        return res.end(
+          JSON.stringify(await auth.post(req.url, data, req, res)),
+        );
+      }
+      if (req.url === "/accounts") {
+        if (role !== "admin") throw new AuthError(403, "Admin required");
+        return res.end(
+          JSON.stringify({ users: auth.list(), events: auth.events() }),
+        );
+      }
+      if (req.url === "/audit" && !["admin", "monitor"].includes(role))
+        throw new AuthError(403, "Admin required");
+      if (req.url === "/monitor/check" && !["admin", "operator"].includes(role))
+        throw new AuthError(403, "Operator or Admin required");
       let out;
       if (req.url === "/state")
         out = {
           ...state,
           busy,
           role,
+          username: actor.username,
+          ops: actor.ops,
+          limit,
           types,
           site,
           live,
@@ -339,7 +392,13 @@ http
           monitor: panel?.(),
           jobs: history().map(({ events, ids, ...j }) => j),
         };
-      else if (req.url === "/audit") out = history(-1);
+      else if (req.url === "/audit")
+        out =
+          role === "monitor"
+            ? history(-1)
+                .filter((j) => j.op === "READ" && j.total === 2000)
+                .map(({ ids, events, ...j }) => j)
+            : history(-1);
       else if (req.url === "/progress") out = { busy };
       else if (req.url === "/monitor/check") {
         check(
@@ -374,15 +433,22 @@ http
         } catch {
           throw new RequestError("Invalid JSON");
         }
-        out = await action(body);
+        if (auth.identify(req)?.username !== actor.username)
+          throw new AuthError(401, "Sign in required");
+        out = await action(body, actor);
       }
       res.end(JSON.stringify(out));
     } catch (e) {
-      res.statusCode = e instanceof RequestError ? 400 : 500;
+      res.statusCode =
+        e instanceof AuthError
+          ? e.status
+          : e instanceof RequestError
+            ? 400
+            : 500;
       res.end(
         JSON.stringify({
           error:
-            e instanceof RequestError
+            e instanceof RequestError || e instanceof AuthError
               ? e.message
               : "Operation failed. Check the audit before retrying.",
         }),
@@ -390,6 +456,7 @@ http
     }
   })
   .listen(port, "127.0.0.1", () => {
+    auth.activateMonitor();
     console.log(url, transport.status);
     if (process.argv.includes("--open"))
       spawn("explorer.exe", [url], { windowsHide: true });

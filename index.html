@@ -321,11 +321,40 @@
         font-size: 17px;
       }
     }
+    [hidden] {
+      display: none !important;
+    }
+    body.no-config [data-act="configure"],
+    body.no-config [data-act="register"],
+    body.no-read [data-act="read"],
+    body.no-read #op,
+    body.no-read [data-act="run"],
+    body.no-read [data-act="check"],
+    body.no-audit a[href="/audit"] {
+      display: none;
+    }
+    #accounts {
+      width: min(94vw, 540px);
+      max-height: 88vh;
+    }
+    #accounts label {
+      display: block;
+      margin-top: 12px;
+    }
+    #accountNote {
+      color: #a03c16;
+    }
+    #events {
+      max-height: 140px;
+      overflow: auto;
+      line-height: 1.8;
+    }
   </style>
   <header>
     <strong><b>ϟ</b> PulseGrid</strong>
     <nav id="nav"></nav>
     <span class="push" id="connection"></span>
+    <button id="manage">Account</button><button id="logout">Sign out</button>
   </header>
   <main>
     <div class="row">
@@ -388,6 +417,44 @@
     </article>
   </main>
   <dialog id="dialog"></dialog>
+  <dialog id="accounts">
+    <div class="row">
+      <h2>Account security</h2>
+      <button class="push" id="closeAccounts">Close</button>
+    </div>
+    <p id="accountInfo"></p>
+    <form id="accountForm" method="post">
+      <label>Account<select name="username" id="targetUser"></select></label>
+      <label
+        >Action<select id="accountAction">
+          <option value="password">Set password</option>
+          <option value="disable">Disable access</option>
+          <option value="enable">Enable access</option>
+        </select></label
+      >
+      <label
+        >Your current password<input
+          type="password"
+          name="current"
+          autocomplete="current-password"
+          required
+          maxlength="256"
+      /></label>
+      <label id="newLabel"
+        >New password · 15–256 characters<input
+          type="password"
+          id="newPassword"
+          name="password"
+          autocomplete="new-password"
+          required
+          minlength="15"
+          maxlength="256"
+      /></label>
+      <button class="primary">Save changes</button>
+    </form>
+    <p role="status" id="accountNote"></p>
+    <div id="events"></div>
+  </dialog>
   <script>
     const $ = (id) => document.getElementById(id),
       fmt = (n) => n.toLocaleString("en-US", { maximumFractionDigits: 2 }),
@@ -703,7 +770,21 @@
             "</button>",
         )
         .join("");
-      $("connection").textContent = "● " + status + "  /  " + role;
+      $("connection").textContent =
+        "● " +
+        status +
+        "  /  " +
+        role +
+        (state.live && state.limit === "reader" ? " · Read-only cloud" : "");
+      document.body.classList.toggle(
+        "no-config",
+        !state.ops.includes("CONFIGURE"),
+      );
+      document.body.classList.toggle("no-read", !state.ops.includes("READ"));
+      document.body.classList.toggle("no-audit", role !== "admin");
+      for (const option of $("op").options)
+        option.hidden = option.disabled = !state.ops.includes(option.value);
+      $("manage").textContent = role === "admin" ? "Accounts" : "Account";
       $("heading").textContent = view ? tabs[view] : "Fleet overview";
       $("subtitle").textContent =
         state.site +
@@ -951,8 +1032,24 @@
       )
         run(b);
     }
+    let interacted = false;
+    for (const type of ["pointerdown", "keydown"])
+      window.addEventListener(type, () => (interacted = true));
     async function refresh() {
-      state = await (await fetch("/state")).json();
+      const response = await fetch("/state", {
+        headers: interacted ? { "X-Pulse-Active": "1" } : {},
+      });
+      interacted = false;
+      if (!response.ok) {
+        location.reload();
+        return;
+      }
+      const updated = await response.json();
+      if (state && state.username !== updated.username) {
+        location.reload();
+        return;
+      }
+      state = updated;
       let value = $("dcu").value;
       $("dcu").innerHTML =
         '<option value="">All DCUs</option>' +
@@ -1027,6 +1124,84 @@
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }
+    const postAccount = async (path, data) =>
+      (
+        await fetch(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        })
+      ).json();
+    $("logout").onclick = async () => {
+      await postAccount("/logout", {});
+      location.replace("/");
+    };
+    $("closeAccounts").onclick = () => $("accounts").close();
+    $("accounts").onclose = () => $("accountForm").reset();
+    function accountOptions() {
+      const own = $("targetUser").value === state.username;
+      if (own) $("accountAction").value = "password";
+      $("accountAction").disabled = own;
+      $("newLabel").hidden = $("newPassword").disabled =
+        $("accountAction").value !== "password";
+    }
+    $("accountAction").onchange = $("targetUser").onchange = accountOptions;
+    $("manage").onclick = async () => {
+      const info =
+        state.role === "admin"
+          ? await (await fetch("/accounts")).json()
+          : { users: [{ name: state.username, enabled: true }], events: [] };
+      if (!info.users) {
+        location.reload();
+        return;
+      }
+      $("accountInfo").textContent =
+        "Signed in as " +
+        state.username +
+        ". Changes sign the affected account out of both dashboards.";
+      $("targetUser").replaceChildren(
+        ...info.users.map(
+          (u) => new Option(u.name + (u.enabled ? "" : " (disabled)"), u.name),
+        ),
+      );
+      $("events").replaceChildren(
+        ...info.events.map((e) => {
+          const p = document.createElement("div");
+          p.textContent =
+            new Date(e.time).toLocaleString() +
+            " · " +
+            e.actor +
+            " · " +
+            e.event +
+            " · " +
+            e.target;
+          return p;
+        }),
+      );
+      $("accountNote").textContent = "";
+      accountOptions();
+      $("accounts").showModal();
+    };
+    $("accountForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(e.target));
+      if ($("accountAction").value !== "password")
+        data.enabled = $("accountAction").value === "enable";
+      const result = await postAccount("/account", data);
+      if (result.error) {
+        $("accountNote").textContent = result.error;
+        return;
+      }
+      if (data.username === state.username) {
+        location.replace("/");
+        return;
+      }
+      $("accounts").close();
+      $("feedback").textContent = "Account updated · " + data.username;
+    };
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted) location.reload();
+    });
     $("search").oninput = resetPage;
     $("health").onchange = $("dcu").onchange = resetPage;
     document.addEventListener("change", ({ target }) => {

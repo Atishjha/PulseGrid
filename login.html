@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>PulseGrid · Sign in</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      font:
+        15px "Segoe UI",
+        sans-serif;
+      color: #162e43;
+      background: #eef4f6;
+    }
+    header {
+      background: #102539;
+      color: white;
+      padding: 19px 5%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    strong {
+      font-size: 23px;
+      letter-spacing: -1px;
+    }
+    b {
+      color: #54e0ba;
+    }
+    main {
+      width: min(92%, 480px);
+      margin: 6vh auto;
+      background: white;
+      padding: clamp(20px, 4vw, 36px);
+      border: 1px solid #d5e1e7;
+      border-radius: 18px;
+      box-shadow: 0 16px 36px #122b4010;
+    }
+    h1 {
+      letter-spacing: -1px;
+      margin: 8px 0;
+    }
+    p,
+    small {
+      line-height: 1.55;
+      color: #526a7b;
+    }
+    small {
+      font-size: 12px;
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      margin: 16px 0 6px;
+    }
+    input,
+    button {
+      font: inherit;
+      border-radius: 9px;
+      padding: 12px;
+      border: 1px solid #cbd8df;
+      width: 100%;
+    }
+    input:focus {
+      outline: 2px solid #00826d;
+    }
+    button {
+      background: #007965;
+      border: none;
+      color: white;
+      font-weight: 650;
+      margin: 20px 0 8px;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.6;
+    }
+    #error {
+      color: #a03216;
+      margin: 4px 0;
+    }
+    code {
+      overflow-wrap: anywhere;
+    }
+    #mode {
+      font-size: 13px;
+    }
+    #tag {
+      color: #007464;
+      letter-spacing: 1.4px;
+      font-weight: bold;
+      font-size: 11px;
+    }
+  </style>
+  <header>
+    <strong><b>ϟ</b> PulseGrid</strong><span id="mode"></span>
+  </header>
+  <main>
+    <span id="tag">UTILITY OPERATIONS</span>
+    <h1 id="title">Sign in</h1>
+    <p id="intro">Use your local PulseGrid account.</p>
+    <form id="login" method="post" hidden>
+      <label for="username">Username</label
+      ><input
+        id="username"
+        name="username"
+        autocomplete="username"
+        required
+        maxlength="32"
+        placeholder="admin, operator or viewer"
+      />
+      <label for="password">Password</label
+      ><input
+        type="password"
+        id="password"
+        name="password"
+        autocomplete="current-password"
+        maxlength="256"
+        required
+      />
+      <button>Sign in</button>
+    </form>
+    <form id="setup" method="post" hidden>
+      <p>
+        Open
+        <strong style="font-size: 15px; letter-spacing: 0"
+          >ShowSetupCode.cmd</strong
+        >
+        in the project folder on this computer. Enter the one-time code below.
+      </p>
+      <label for="code">Setup code</label
+      ><input
+        id="code"
+        name="code"
+        type="password"
+        autocomplete="off"
+        required
+      />
+      <label for="admin">Admin password</label
+      ><input
+        id="admin"
+        type="password"
+        name="admin"
+        required
+        minlength="15"
+        maxlength="256"
+        autocomplete="new-password"
+      />
+      <label for="operator">Operator password</label
+      ><input
+        id="operator"
+        type="password"
+        name="operator"
+        required
+        minlength="15"
+        maxlength="256"
+        autocomplete="new-password"
+      />
+      <label for="viewer">Viewer password</label
+      ><input
+        id="viewer"
+        type="password"
+        name="viewer"
+        required
+        minlength="15"
+        maxlength="256"
+        autocomplete="new-password"
+      />
+      <button>Set up accounts</button>
+    </form>
+    <p id="error" role="alert"></p>
+    <small
+      >Local credentials only. Keep Naineet passwords and access keys
+      separate.</small
+    >
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id);
+    async function init() {
+      const session = await (await fetch("/session")).json();
+      if (session.signedIn) {
+        location.reload();
+        return;
+      }
+      el("mode").textContent = session.live
+        ? "Wave City · Cloud"
+        : "Local simulator";
+      const setup = session.setup,
+        form = el(setup ? "setup" : "login");
+      if (setup) {
+        el("title").textContent = "Create your accounts";
+        el("intro").textContent =
+          "Choose three different passwords of 15–256 characters. These accounts work on both local dashboards.";
+      }
+      form.hidden = false;
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        const button = form.querySelector("button");
+        button.disabled = true;
+        el("error").textContent = "";
+        const data = Object.fromEntries(new FormData(form));
+        if (setup) data.code = data.code.trim();
+        else data.username = data.username.trim().toLowerCase();
+        try {
+          const response = await fetch(setup ? "/setup" : "/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(data),
+          });
+          const result = await response.json();
+          if (!response.ok) {
+            el("error").textContent = result.error;
+            return;
+          }
+          form.reset();
+          if (!setup && !(await (await fetch("/session")).json()).signedIn) {
+            el("error").textContent =
+              "Allow secure cookies for this local dashboard in Chrome.";
+            return;
+          }
+          location.replace("/");
+        } catch {
+          el("error").textContent = "Dashboard unavailable. Try again.";
+        } finally {
+          button.disabled = false;
+        }
+      };
+    }
+    init();
+  </script>
+</html>

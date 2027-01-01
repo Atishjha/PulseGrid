@@ -1,5 +1,18 @@
 # PulseGrid
-A single-operator smart meter console for Naineet FRD v1.0. The fleet is keyed by DCU and meter address. No resident or apartment records are needed.
+A local smart meter console for Naineet FRD v1.0. The fleet is keyed by DCU and meter address. No resident or apartment records are needed.
+
+## First sign-in
+Start the server, open the dashboard in Chrome and run ShowSetupCode.cmd on the same Windows computer. Paste the one-time code into the local setup form and set three distinct passwords of 15–256 characters. Use a password manager. No passwords are preset. Setup removes the code file. On non-Windows installations, read setup-code.txt from the directory printed at startup. In the Docker example, persist /tmp/.pulsegrid with a private writable volume before using real accounts.
+
+| Username | Permissions |
+| --- | --- |
+| admin | Manage accounts, read, register and configure meters, connect, disconnect, set loads, check provisioning and download the full audit |
+| operator | View, read, connect, set loads and check provisioning |
+| viewer | Inspect dashboards, filter data and export visible reports |
+
+The cloud launcher caps all meter operations at READ. Viewers cannot start a read. Only the demo enables all role permissions by default. Local accounts are shared by both servers under %LOCALAPPDATA%\PulseGrid on Windows. Sign in separately on each port. The Account menu changes your password. Admin can reset or disable the other accounts and review recent security events. Changing a password or disabling a login invalidates its sessions on both ports. Sign out on each port when finished.
+
+Sessions use random server-side identifiers and HttpOnly, Secure, SameSite=Strict cookies. They expire after 30 minutes of inactivity or eight hours total. Restarting a server invalidates that server's sessions. Passwords use salted scrypt hashes. Sign-in, setup and credential changes share a per-process throttle of 12 attempts per minute. The scheduled monitor uses a separate local read credential that rotates at cloud server startup. Protect the entire Windows profile and do not share its files.
 
 ## Start
 Use Node.js 24.10+ or 26. Tested on Windows with 26.15.1. Extract the archive before launching. On Windows double-click Start.cmd. For a terminal run in this folder use
@@ -20,7 +33,7 @@ Cloud mode needs the organizer's credentials and inventory. No live broker run h
 - MODE=cloud. SITE is the assigned topic segment, CLIENT the assigned response namespace, ACCESS_KEY the portal key. Use absolute CERT_PATH, KEY_PATH, CA_PATH pointing respectively to sm-naineet-certificate.pem.crt, sm-naineet-private.pem.key and sm-naineet-rootCA1.pem.
 - Confirm RATE (requests/s), BATCH (meters/request), WORKERS and TIMEOUT_MS with organizers. The example rate of 2 is an assumption. Each setting except timeout is a positive integer up to 200. Use a small batch first.
 - Start and wait for MQTT online. Register the actual host:port, meter type and assigned range per DCU. Split mixed types into ranges. Read one address, verify the result against the portal, then scale up. Dashboard refreshes cached state every 10 seconds. Reads are operator-triggered.
-- Reader can read. Admin can register, configure and control. Operator can read, connect and set limits. Set ROLE=admin during authorized inventory setup, then restart as reader for read-only operation. These are process-wide permissions for a trusted local workstation. No multi-user identity layer. Never expose this server to a network.
+- ROLE is a ceiling on account permissions. For a custom cloud launch use reader for reads only, operator for reads, connection and load changes, or admin for full authorized operations. StartCloud.cmd always enforces reader mode. Keep the server local.
 - FRD pp. 2–4 specify AWS IoT mutual TLS on 8883, naineet_ client IDs, device/<site> requests and dynamic device/<site>/<client>/<session> replies. The adapter subscribes to client and global errors and accepts correlated responses. One complete packet per request is assumed. Payloads without a matching messageId time out. Confirm topic permissions, control replies (assumed data.status=true per meter), and null CONNECT/DISCONNECT data before enabling controls. SET_LOAD stays blocked until LOAD_SCHEMA=gridLoad,dgLoad is set after verifying that object and kW units. Adapt transport.js if the organizer uses another schema. Re-read after a control to verify actual device state.
 - Publishing uses QoS 0 to avoid queued control replay. A missing acknowledgement has an unknown outcome. Check the device before resubmitting. No automatic control retries. READ retries only unresolved addresses twice with exponential delay and jitter.
 
@@ -52,4 +65,4 @@ Windows Task Scheduler runs PulseGrid Wave City every 10 minutes as the signed-i
 The monitor requires the deployment ID and site to match. It checks the authorized Naineet portal for a complete inventory with visible gateway endpoints, slave IDs and supported meter types. Unknown schemas block the read and trigger a popup. It uses reader mode on port 4181. A successful probe is required before a bulk read. Full or partial fleet results trigger a Windows popup and end monitoring. Review failures in the audit before deciding whether to retry. No relay commands are sent. To pause, disable PulseGrid Wave City in Windows Task Scheduler.
 
 ## Local security boundary
-Use this console on a trusted single-user computer. It binds to IPv4 loopback and checks browser origins. Roles are process-wide. Local programs can still call the API. Keep it off public interfaces and do not use port forwarding. The dashboard uses a per-response script nonce. Commands require a UUID and retries must keep the original operation, ordered target list and parameters. Only documented meter fields are retained from new replies. Protect the downloaded certificate ZIP and the SQLite files separately from Git.
+Use this console on a trusted computer. It binds to IPv4 loopback and checks browser origins. The roles control application access. A user with direct Windows file access can still read local data. Keep it off public interfaces and do not use port forwarding. The dashboard uses a per-response script nonce. Commands require a UUID and retries must keep the original user, operation, ordered target list and parameters. Only documented meter fields are retained from new replies. Protect the downloaded certificate ZIP and the SQLite files separately from Git.
