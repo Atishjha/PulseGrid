@@ -84,6 +84,22 @@ function register(endpoint, first, last, meterType) {
       flags: [],
     });
 }
+// Local, trusted inventory only. Reader permissions stay unchanged over HTTP.
+if (live && env.SITE === "wavecity" && env.DATA_DIR && !meters.length) {
+  const path = env.DATA_DIR + "/" + site + ".inventory.json";
+  if (fs.existsSync(path)) {
+    const inventory = JSON.parse(
+      fs.readFileSync(path, "utf8").replace(/^\uFEFF/, ""),
+    );
+    check(
+      inventory.site === site && inventory.meters?.length === 2000,
+      "Wrong site or inventory size",
+    );
+    for (const { endpoint, meterId, meterType } of inventory.meters)
+      register(endpoint, meterId, meterId, meterType);
+    save();
+  }
+}
 function record() {
   trend.push({
     time: Date.now(),
@@ -259,4 +275,3 @@ http
     if (process.argv.includes("--open"))
       spawn("explorer.exe", [url], { windowsHide: true });
   });
-
