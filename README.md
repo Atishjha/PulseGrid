@@ -41,3 +41,6 @@ Optional Linux Docker demo with host networking and ephemeral data (untested)
     docker run --rm --network host pulsegrid
 
 For GitHub, review tracked files, create an empty repository, set its origin, push main and record `git rev-parse HEAD`. The ZIP excludes credentials, SQLite and dependencies. Verify the submission window in the portal, capture a 2–4 minute video and use real cloud evidence for judging.
+
+## Configured Windows workstation
+StartCloud.cmd starts the read-only cloud dashboard on http://127.0.0.1:4181 after npm ci. Start.cmd remains the demo on port 4180. The Windows launcher expects %LOCALAPPDATA%\PulseGrid to contain cloud.json (site and client), the certificate and CA named above and current-user Windows DPAPI files access.dpapi and private.dpapi. These are machine-specific and excluded from the archive. Never commit or share this profile folder. The launcher uses one worker, one request per second and 50 meters per batch. MQTT online indicates broker subscription success only. Device inventory must be loaded separately after provisioning. No control commands are enabled in reader mode.

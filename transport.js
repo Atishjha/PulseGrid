@@ -89,7 +89,7 @@ export async function cloud() {
     "mqtts://a1e273kpyrrxi1-ats.iot.ap-south-1.amazonaws.com:8883",
     {
       clientId: "naineet_" + crypto.randomUUID(),
-      key: fs.readFileSync(env.KEY_PATH),
+      key: env.PULSEGRID_PRIVATE_PEM || fs.readFileSync(env.KEY_PATH),
       cert: fs.readFileSync(env.CERT_PATH),
       ca: fs.readFileSync(env.CA_PATH),
       rejectUnauthorized: true,
@@ -97,6 +97,9 @@ export async function cloud() {
       queueQoSZero: false,
     },
   );
+  const accessKey = env.ACCESS_KEY;
+  delete env.ACCESS_KEY;
+  delete env.PULSEGRID_PRIVATE_PEM;
   socket.on("connect", () =>
     socket.subscribe(
       [topic, client + "/error", base + "/global/error"],
@@ -137,7 +140,7 @@ export async function cloud() {
           base,
           JSON.stringify({
             ...req,
-            accessKey: env.ACCESS_KEY,
+            accessKey,
             responseTopic: topic,
           }),
           { qos: 0 },
