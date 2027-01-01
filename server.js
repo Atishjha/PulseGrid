@@ -282,7 +282,16 @@ http
         };
       else if (req.url === "/audit") out = history(-1);
       else if (req.url === "/progress") out = { busy };
-      else {
+      else if (req.url === "/monitor/check") {
+        check(
+          panel &&
+            req.method === "POST" &&
+            req.headers.origin === url &&
+            req.headers["content-type"] === "application/json",
+        );
+        check(!busy, "Wait for the current operation to finish.");
+        out = await panel.checkNow();
+      } else {
         check(
           req.url === "/run" &&
             req.method === "POST" &&

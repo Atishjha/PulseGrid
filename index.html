@@ -567,6 +567,34 @@
         "</article></div>"
       );
     }
+    let manualCheck = false,
+      checkNotice = "";
+    async function checkNow() {
+      if (manualCheck) return;
+      manualCheck = true;
+      checkNotice = "";
+      showMonitor();
+      try {
+        const r = await fetch("/monitor/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const answer = await r.json();
+        checkNotice =
+          answer.error ||
+          (answer.updated
+            ? "Naineet counts refreshed."
+            : answer.message || "Check the monitor status.");
+        await refresh();
+      } catch {
+        checkNotice =
+          "Could not confirm the check. Verify the cloud dashboard connection.";
+      } finally {
+        manualCheck = false;
+        showMonitor();
+      }
+    }
     function showMonitor() {
       const el = $("provision"),
         m = state?.monitor;
@@ -581,7 +609,7 @@
       const stale =
         !finished && (!m.observed || now - Date.parse(m.observed) > 720000);
       const issue = !["waiting", "reading", "finished"].includes(m.code);
-      const running = schedule.state === "Running";
+      const running = manualCheck || m.pending || schedule.state === "Running";
       const label = finished
         ? "Read finished"
         : stopped
@@ -638,7 +666,15 @@
         (schedule.interval === "PT10M" && !stopped
           ? " · Every 10 minutes"
           : "") +
-        ' · Local time</small></div><div class="monitorGrid">' +
+        ' · Local time</small><button class="primary" id="checkNowBtn" onclick="checkNow()" ' +
+        (stopped || running || state.busy
+          ? 'disabled style="opacity:.65;cursor:default"'
+          : "") +
+        ">" +
+        (running ? "Checking…" : "Check Now") +
+        '</button></div><div role="status" class="muted">' +
+        esc(checkNotice) +
+        '</div><div class="monitorGrid">' +
         cell(
           "Provisioned meters",
           (pct === null ? "—" : fmt(m.meters)) + " / 2,000",
@@ -659,7 +695,7 @@
             ? "Stopped"
             : schedule.state === "Unavailable"
               ? "Schedule unavailable"
-              : eta,
+              : '<span id="checkEta">' + eta + "</span>",
         ) +
         "</div>" +
         (note || issue || stale
@@ -1010,7 +1046,19 @@
     }
     refresh();
     setInterval(() => {
-      if (!document.hidden && state?.monitor) showMonitor();
+      if (!document.hidden && state?.monitor && $("checkEta")) {
+        const left = Math.ceil(
+          (Date.parse(state.monitor.schedule.next) - Date.now()) / 1000,
+        );
+        $("checkEta").textContent =
+          left > 0
+            ? "In " +
+              Math.floor(left / 60) +
+              "m " +
+              String(left % 60).padStart(2, "0") +
+              "s"
+            : "Updating schedule…";
+      }
     }, 1000);
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden && !working) refresh();
