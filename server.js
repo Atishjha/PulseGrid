@@ -85,21 +85,44 @@ function register(endpoint, first, last, meterType) {
     });
 }
 // Local, trusted inventory only. Reader permissions stay unchanged over HTTP.
-if (live && env.SITE === "wavecity" && env.DATA_DIR && !meters.length) {
-  const path = env.DATA_DIR + "/" + site + ".inventory.json";
-  if (fs.existsSync(path)) {
-    const inventory = JSON.parse(
-      fs.readFileSync(path, "utf8").replace(/^\uFEFF/, ""),
-    );
-    check(
-      inventory.site === site && inventory.meters?.length === 2000,
-      "Wrong site or inventory size",
-    );
-    for (const { endpoint, meterId, meterType } of inventory.meters)
-      register(endpoint, meterId, meterId, meterType);
-    save();
+function importInventory() {
+  if (
+    live &&
+    env.SITE === "wavecity" &&
+    env.DATA_DIR &&
+    !meters.length &&
+    !dcus.length
+  ) {
+    const path = env.DATA_DIR + "/" + site + ".inventory.json";
+    if (fs.existsSync(path)) {
+      const inventory = JSON.parse(
+        fs.readFileSync(path, "utf8").replace(/^\uFEFF/, ""),
+      );
+      check(
+        inventory.site === site && inventory.meters?.length === 2000,
+        "Wrong site or inventory size",
+      );
+      try {
+        for (const { endpoint, meterId, meterType } of inventory.meters)
+          register(endpoint, meterId, meterId, meterType);
+        save();
+      } catch (error) {
+        meters.length = 0;
+        dcus.length = 0;
+        throw error;
+      }
+    }
   }
 }
+importInventory();
+if (live)
+  setInterval(() => {
+    try {
+      importInventory();
+    } catch {
+      console.error("Invalid local inventory");
+    }
+  }, 5000).unref();
 function record() {
   trend.push({
     time: Date.now(),

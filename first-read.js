@@ -33,7 +33,7 @@ async function read(ids, id) {
     method: "POST",
     headers: { origin, "content-type": "application/json" },
     body: JSON.stringify({ op: "READ", ids, id }),
-    signal: AbortSignal.timeout(240000),
+    signal: AbortSignal.timeout(3600000),
   });
   if (!response.ok) throw Error("Check audit before retrying");
   return response.json();
